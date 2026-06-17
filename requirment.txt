@@ -1,0 +1,16 @@
+flask
+flask-cors
+youtube-transcript-api
+
+langchain
+langchain-core
+langchain-community
+langchain-openai
+langchain-text-splitters
+
+faiss-cpu
+
+openai
+tiktoken
+dotenv
+

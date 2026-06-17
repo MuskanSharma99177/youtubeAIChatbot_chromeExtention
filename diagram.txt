@@ -1,0 +1,49 @@
+[ FRONTEND LAYER: CHROME EXTENSION (popup.js) ]
+   │
+   ├───► Read Active Tab URL (chrome.tabs.query)
+   ├───► Extract 'v' URL Parameter ──► Current Video ID
+   ▼
+   User Types Message ──► Click [Send] 
+   │
+   └───► HTTP POST Request (fetch) ──► Target: http://127.0.0.1:5000/api/chat
+                                      Payload: { videoId, message }
+                                         │
+ ┌───────────────────────────────────────┘
+ ▼
+ [ BACKEND LAYER: FLASK API (app.py) ]
+   │
+   └───► Catch Request Data via Route: @app.route('/api/chat', methods=['POST'])
+   └───► Invokes: get_rag_chain(video_id)
+           │
+           ├───► Check vector_store_cache Memory
+           │       ├───► If Exists: Return Cached Chain
+           │       └───► If Not Exists: Build New Pipeline (Steps Below)
+           ▼
+     [ LANGCHAIN RAG ENGINE ENGINE ]
+       │
+       ├───► 1. Fetch Text: YouTubeTranscriptApi.fetch(video_id)
+       ├───► 2. Split Document: RecursiveCharacterTextSplitter(chunk_size=1000)
+       ├───► 3. Embed & Database: FAISS.from_documents() via OpenAIEmbeddings
+       ├───► 4. Set Vector Store as Retriever (search_kwargs={"k": 4})
+       ▼
+     [ LCEL EXECUTION PIPELINE (main_chain) ]
+       │
+       ├───► RunnableParallel Execution Block
+       │       ├──► 'context'  ──► retriever | format_docs()
+       │       └──► 'question' ──► RunnablePassthrough() (Passes raw user message)
+       │
+       ├───► PromptTemplate (Combines Context Text + User Question String)
+       ├───► ChatOpenAI (gpt-4o-mini processing with temperature=0.2)
+       └───► StrOutputParser (Outputs raw sanitized string response)
+               │
+ ┌─────────────┘
+ ▼
+ [ API RESPONSE ENGINE ]
+   │
+   └───► return jsonify({"reply": answer}) ──► Sends Back Clean JSON Packet
+                                                  │
+ ┌────────────────────────────────────────────────┘
+ ▼
+ [ FRONTEND CHATBOX UPDATE ]
+   │
+   └───► popup.js receives packet data ──► appends message bubble inside UI container

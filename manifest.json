@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube AI Chatbot",
+  "version": "1.0",
+
+  "permissions": [
+    "activeTab",
+    "tabs"
+  ],
+
+  "host_permissions": [
+    "https://*.youtube.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
