@@ -1,5 +1,5 @@
 const el = id => document.getElementById(id);
-let videoId = null, history = [], busy = false, sequence = 0;
+let videoId = undefined, history = [], busy = false, sequence = 0;
 function parseVideo(raw) {
   try {
     const u = new URL(raw);
@@ -30,7 +30,7 @@ async function detect(){
   const id=parseVideo(tab?.url);
   if(ticket!==sequence)return;
   if(id===videoId)return;
-  videoId=id;history=[];el("messages").replaceChildren();el("transcript").value="";
+  videoId=id;history=[];el("messages").replaceChildren();el("transcript").value="";el("audio").value="";el("authorized").checked=false;
   el("status").textContent=id?"Video: "+id:"Open a YouTube video or Short.";
   if(id){
     const saved=await chrome.storage.local.get("chat:"+id);
@@ -54,12 +54,12 @@ async function send(mode){
   const key=el("key").value.trim(), message=el("question").value.trim();
   if(!key){el("status").textContent="Enter your OpenAI API key in settings.";return;}
   if(mode==="chat"&&!message)return;
-  const id=videoId, prev=history.slice(-6);
+  const id=videoId, prev=history.slice(-6), transcript=el("transcript").value, language=el("language").value;
   const text=mode==="chat"?message:"Generate "+mode;
   busy=true;el("question").value="";bubble("user",text);el("status").textContent="Processing...";
   try{
     const endpoint=(await chrome.storage.local.get("endpoint")).endpoint||"http://127.0.0.1:5000";
-    const response=await fetch(endpoint+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},body:JSON.stringify({videoId:id,message,mode,history:prev,transcript:el("transcript").value}),signal:AbortSignal.timeout(180000)});
+    const response=await fetch(endpoint+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},body:JSON.stringify({videoId:id,message,mode,history:prev,transcript,language}),redirect:"error",signal:AbortSignal.timeout(180000)});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Request failed.");
     if(id!==videoId)return;
@@ -71,6 +71,24 @@ async function send(mode){
   }catch(e){if(id===videoId)el("status").textContent=e.message;}
   finally{busy=false;}
 }
+el("transcribe").onclick=async()=>{
+  if(busy||!videoId)return;
+  const id=videoId,key=el("key").value.trim(),file=el("audio").files[0];
+  if(!key||!file||!el("authorized").checked){el("status").textContent="Enter API key, choose authorized audio and confirm permission.";return;}
+  if(file.size>20*1024*1024){el("status").textContent="Audio must be under 20 MB.";return;}
+  busy=true;el("status").textContent="Transcribing authorized audio...";
+  try{
+    const endpoint=(await chrome.storage.local.get("endpoint")).endpoint||"http://127.0.0.1:5000";
+    const body=new FormData();body.append("audio",file);body.append("authorized","yes");
+    const response=await fetch(endpoint+"/api/transcribe",{method:"POST",headers:{"Authorization":"Bearer "+key},body,redirect:"error",signal:AbortSignal.timeout(120000)});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||"Transcription failed.");
+    if(id!==videoId)return;
+    el("transcript").value=data.transcript;el("audio").value="";
+    el("status").textContent="Transcript ready. Ask a question or generate notes.";
+  }catch(e){if(id===videoId)el("status").textContent=e.message;}
+  finally{busy=false;}
+};
 el("save").onclick=connect;
 el("chat").onsubmit=e=>{e.preventDefault();send("chat");};
 document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>send(b.dataset.mode));

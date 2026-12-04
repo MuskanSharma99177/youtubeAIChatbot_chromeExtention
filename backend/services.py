@@ -1,6 +1,9 @@
 import os
 import hashlib
 import threading
+import time
+from pathlib import Path
+from openai import OpenAI
 from collections import OrderedDict
 from youtube_transcript_api import YouTubeTranscriptApi
 from langchain_core.documents import Document
@@ -14,16 +17,24 @@ class ContentUnavailable(Exception):
 _cache = OrderedDict()
 _lock = threading.Lock()
 MAX_CACHE = 8
+CACHE_TTL = 900
 
-def transcript_documents(video_id, supplied):
+def transcript_documents(video_id, supplied, language='auto'):
     if supplied.strip():
         return RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150).create_documents([supplied.strip()])
+    if os.getenv('ENABLE_EXPERIMENTAL_CAPTIONS', 'false').lower() != 'true':
+        raise ContentUnavailable('Automatic captions are disabled on this server. Paste an authorized transcript or upload authorized audio.')
     try:
         tracks = list(YouTubeTranscriptApi().list(video_id))
         if not tracks:
             raise ContentUnavailable("No captions available. Paste an authorized transcript.")
-        track = next((t for t in tracks if not t.is_generated), tracks[0])
+        matches = tracks if language == 'auto' else [t for t in tracks if t.language_code.lower() == language.lower() or t.language_code.lower().split('-')[0] == language.lower()]
+        if not matches:
+            raise ContentUnavailable('Selected caption language is unavailable.')
+        track = next((t for t in matches if not t.is_generated), matches[0])
         snippets = track.fetch()
+    except ContentUnavailable:
+        raise
     except Exception:
         raise ContentUnavailable("Captions unavailable or blocked. Paste a transcript you have permission to use.") from None
     docs, buffer, start, end = [], [], None, 0
@@ -41,21 +52,23 @@ def transcript_documents(video_id, supplied):
         raise ContentUnavailable("No usable captions found.")
     return docs
 
-def build_index(video_id, supplied, key):
+def build_index(video_id, supplied, key, language='auto'):
     # Isolate cached material by key and transcript; bounded process-local cache.
-    cache_key = hashlib.sha256((key + ":" + video_id + ":" + supplied).encode()).hexdigest()
+    cache_key = hashlib.sha256((key + ":" + video_id + ":" + language + ":" + supplied).encode()).hexdigest()
     with _lock:
+        for expired in [k for k, (created, _) in _cache.items() if time.monotonic() - created > CACHE_TTL]:
+            del _cache[expired]
         if cache_key in _cache:
             _cache.move_to_end(cache_key)
-            return _cache[cache_key]
-    docs = transcript_documents(video_id, supplied)
+            return _cache[cache_key][1]
+    docs = transcript_documents(video_id, supplied, language)
     if sum(len(d.page_content) for d in docs) > 200000:
         raise ContentUnavailable("Video exceeds beta transcript limit. Provide a shorter excerpt.")
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small", api_key=key, max_retries=1, request_timeout=30)
     store = FAISS.from_documents(docs, embeddings)
     result = (store, docs)
     with _lock:
-        _cache[cache_key] = result
+        _cache[cache_key] = (time.monotonic(), result)
         while len(_cache) > MAX_CACHE:
             _cache.popitem(last=False)
     return result
@@ -85,3 +98,18 @@ def summarize(index, mode, key):
     task = {"summary":"Create a concise video summary", "notes":"Create structured study notes", "quiz":"Create 5 multiple-choice questions with an answer key"}[mode]
     reply = llm.invoke([("system", task + ". Use only the supplied summaries; do not invent facts."), ("human", "\n".join(summaries))]).content
     return {"reply": reply, "sources": []}
+
+
+def transcribe_audio(upload, key):
+    suffix = Path(upload.filename).suffix.lower()
+    if suffix not in {".mp3", ".mp4", ".m4a", ".wav", ".webm", ".mpeg", ".mpga"}:
+        raise ContentUnavailable("Unsupported audio format.")
+    data = upload.stream.read(20 * 1024 * 1024 + 1)
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise ContentUnavailable("Choose an audio file under 20 MB.")
+    result = OpenAI(api_key=key, timeout=90, max_retries=0).audio.transcriptions.create(
+        model="whisper-1", file=("audio" + suffix, data), response_format="text")
+    text = result if isinstance(result, str) else result.text
+    if not text.strip() or len(text) > 200000:
+        raise ContentUnavailable("No usable transcript or transcript exceeds the character limit.")
+    return text
