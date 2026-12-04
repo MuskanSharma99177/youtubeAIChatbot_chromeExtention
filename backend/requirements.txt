@@ -1,0 +1,12 @@
+Flask>=3.1,<4
+flask-cors>=5,<7
+Flask-Limiter[redis]>=3.8,<5
+gunicorn>=23,<24
+python-dotenv>=1,<2
+youtube-transcript-api>=1.2,<2
+langchain-core>=0.3,<2
+langchain-openai>=0.3,<2
+langchain-community>=0.3,<1
+langchain-text-splitters>=0.3,<2
+faiss-cpu>=1.9,<2
+pytest>=8,<10

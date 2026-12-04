@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "TubeMind AI",
+  "version": "2.0.0",
+  "description": "Ask questions and generate study notes from YouTube transcripts.",
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "http://127.0.0.1:5000/*"
+  ],
+  "optional_host_permissions": [
+    "https://*.onrender.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open TubeMind AI"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}
